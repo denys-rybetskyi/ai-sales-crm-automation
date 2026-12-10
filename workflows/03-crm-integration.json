@@ -1,0 +1,695 @@
+{
+  "name": "03 — CRM Integration",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2dff021a-10bf-4527-b4f4-37c62ba60ef8",
+      "name": "Receive Qualified Lead"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.lead_id }}"
+            },
+            {
+              "name": "select",
+              "value": "*,lead_qualifications(*)"
+            },
+            {
+              "name": "processing_status",
+              "value": "eq.qualified"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "f9efd2ec-e4b5-48ff-84cd-0f8dcc67af17",
+      "name": "Load Lead from Supabase"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const rows = $json.body;\n\n// 01. Validate database response\nif (!Array.isArray(rows) || rows.length !== 1) {\n  throw new Error('Qualified lead not found');\n}\n\nconst lead = rows[0];\n\n// 02. Extract qualification\nconst qualification = Array.isArray(lead.lead_qualifications)\n  ? lead.lead_qualifications[0]\n  : lead.lead_qualifications;\n\nif (!qualification) {\n  throw new Error('Lead qualification not found');\n}\n\n// 03. Split customer name\nconst nameParts = lead.full_name.trim().split(/\\s+/);\n\nconst firstName = nameParts.shift();\nconst lastName = nameParts.join(' ');\n\n// 04. Prepare contact properties\nconst contact = {\n  firstname: firstName,\n  lastname: lastName,\n  email: lead.email,\n  company: lead.company_name\n};\n\nif (lead.phone_number) {\n  contact.phone = lead.phone_number;\n}\n\n// 05. Prepare company properties\nconst company = {\n  name: lead.company_name\n};\n\n// 06. Prepare deal properties\nconst deal = {\n  dealname: `${lead.company_name} — ${qualification.service_category.replace(/_/g, ' ')}`,\n  pipeline: 'default',\n  dealstage: 'appointmentscheduled',\n  lead_id: lead.id,\n  lead_qualification_score: String(qualification.lead_score),\n  service_category: qualification.service_category,\n  ai_summary: qualification.ai_summary,\n  recommended_next_action: qualification.recommended_next_action,\n  hs_priority: qualification.priority\n};\n\nif (lead.estimated_budget !== null) {\n  deal.amount = String(lead.estimated_budget);\n}\n\n// 07. Return CRM-ready data\nreturn {\n  json: {\n    lead_id: lead.id,\n    lead,\n    qualification,\n    contact,\n    company,\n    deal\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "f8e37a03-6c22-40ca-b543-6632720262b7",
+      "name": "Prepare CRM Data"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.hubapi.com/crm/objects/2026-09/contacts/{{ encodeURIComponent($json.contact.email) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "idProperty",
+              "value": "email"
+            },
+            {
+              "name": "properties",
+              "value": "firstname,lastname,email,phone,company"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "id": "3aaa0484-d6a1-4185-847a-4507e6f31691",
+      "name": "Find HubSpot Contact"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crm = $('Prepare CRM Data').item.json;\nconst response = $json;\n\nlet method;\nlet url;\nlet action;\n\nconst properties = { ...crm.contact };\n\nconst baseUrl =\n  'https://api.hubapi.com/crm/objects/2026-09/contacts';\n\n// 01. Existing contact\nif (response.statusCode === 200) {\n\n  const rawBody = response.body ?? response.data;\n\n  const body = typeof rawBody === 'string'\n    ? JSON.parse(rawBody)\n    : rawBody;\n\n  if (!body?.id) {\n    throw new Error('Contact ID not found');\n  }\n\n  method = 'PATCH';\n  url = `${baseUrl}/${body.id}`;\n  action = 'updated';\n}\n\n// 02. New contact\nelse if (response.statusCode === 404) {\n\n  method = 'POST';\n  url = baseUrl;\n  action = 'created';\n\n  if (\n    crm.lead.source === 'n8n_form_test' &&\n    properties.email.endsWith('@example.com')\n  ) {\n    properties.hs_legal_basis = 'Not applicable';\n  } else {\n    throw new Error('Legal basis must be established');\n  }\n}\n\n// 03. Unexpected API error\nelse {\n  throw new Error(\n    `HubSpot contact lookup failed: ${response.statusCode}`\n  );\n}\n\n// 04. Prepare API request\nreturn {\n  json: {\n    ...crm,\n    contact_operation: {\n      method,\n      url,\n      action,\n      body: {\n        properties\n      }\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "d535d77b-1782-419e-a60b-bee0189478dd",
+      "name": "Prepare Contact Operation"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.contact_operation.method }}",
+        "url": "={{ $json.contact_operation.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.contact_operation.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "42d39657-1890-425f-90c9-a5cf26187c0f",
+      "name": "Save HubSpot Contact"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crm = $('Prepare CRM Data').item.json;\nconst response = $json;\nconst operation = $('Prepare Contact Operation').item.json;\n\nif (![200, 201].includes(response.statusCode) ||\n    !response.body?.id) {\n  throw new Error('HubSpot contact ID not returned');\n}\n\nreturn {\n  json: {\n    ...crm,\n    hubspot_contact_id: String(response.body.id),\n    contact_action: operation.contact_operation.action\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        0
+      ],
+      "id": "182b522c-35d3-41fd-8340-0975307af392",
+      "name": "Extract Contact ID"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/companies/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  filterGroups: [\n    {\n      filters: [\n        {\n          propertyName: \"name\",\n          operator: \"EQ\",\n          value: $json.company.name\n        }\n      ]\n    }\n  ],\n  properties: [\"name\", \"domain\"],\n  limit: 2\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1552,
+        0
+      ],
+      "id": "847cacdf-96fb-4307-8aff-896434428617",
+      "name": "Find HubSpot Company"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crm = $('Extract Contact ID').item.json;\nconst response = $json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body?.results) ||\n  !Number.isInteger(response.body?.total)\n) {\n  throw new Error('Invalid company search response');\n}\n\nconst results = response.body.results;\nconst total = response.body.total;\n\nconst baseUrl =\n  'https://api.hubapi.com/crm/objects/2026-09/companies';\n\nlet method;\nlet url;\nlet action;\n\n// 01. Company does not exist\nif (total === 0) {\n  method = 'POST';\n  url = baseUrl;\n  action = 'created';\n}\n\n// 02. Exactly one company found\nelse if (total === 1 && results[0]?.id) {\n  method = 'PATCH';\n  url = `${baseUrl}/${results[0].id}`;\n  action = 'updated';\n}\n\n// 03. Ambiguous search result\nelse {\n  throw new Error(\n    `Ambiguous company match: ${crm.company.name}`\n  );\n}\n\n// 04. Prepare API operation\nreturn {\n  json: {\n    ...crm,\n    company_operation: {\n      method,\n      url,\n      action,\n      body: {\n        properties: crm.company\n      }\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1776,
+        0
+      ],
+      "id": "7a99e979-8f21-4cd1-9318-3a7a4d58334f",
+      "name": "Prepare Company Operation"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.company_operation.method }}",
+        "url": "={{ $json.company_operation.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.company_operation.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        0
+      ],
+      "id": "5b688650-0477-4d57-96ee-6889f1dc68e9",
+      "name": "Save HubSpot Company"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crm = $('Extract Contact ID').item.json;\nconst response = $json;\n\nconst operation =\n  $('Prepare Company Operation').item.json;\n\nif (\n  ![200, 201].includes(response.statusCode) ||\n  !response.body?.id\n) {\n  throw new Error('HubSpot company ID not returned');\n}\n\nreturn {\n  json: {\n    ...crm,\n    hubspot_company_id: String(response.body.id),\n    company_action: operation.company_operation.action\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        0
+      ],
+      "id": "6afca399-732f-4e80-b2b3-c1cb9a505aa7",
+      "name": "Extract Company ID"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.hubapi.com/crm/v3/objects/deals/{{ encodeURIComponent($json.lead_id) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "idProperty",
+              "value": "lead_id"
+            },
+            {
+              "name": "properties",
+              "value": "dealname,lead_id,amount,dealstage,pipeline"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2448,
+        0
+      ],
+      "id": "be7b990e-300b-4744-a571-588e4e14ac02",
+      "name": "Find HubSpot Deal"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crm = $('Extract Company ID').item.json;\nconst response = $json;\n\nconst baseUrl =\n  'https://api.hubapi.com/crm/objects/2026-09/deals';\n\nlet method;\nlet url;\nlet action;\n\nconst properties = { ...crm.deal };\n\n// 01. Existing deal\nif (response.statusCode === 200) {\n\n  const rawBody = response.body ?? response.data;\n\n  const body = typeof rawBody === 'string'\n    ? JSON.parse(rawBody)\n    : rawBody;\n\n  if (!body?.id) {\n    throw new Error('Deal ID not found');\n  }\n\n  method = 'PATCH';\n  url = `${baseUrl}/${body.id}`;\n  action = 'updated';\n\n  // Preserve changes made by the sales manager\n  delete properties.pipeline;\n  delete properties.dealstage;\n  delete properties.amount;\n  delete properties.dealname;\n}\n\n// 02. New deal\nelse if (response.statusCode === 404) {\n\n  method = 'POST';\n  url = baseUrl;\n  action = 'created';\n}\n\n// 03. Unexpected API error\nelse {\n  throw new Error(\n    `HubSpot deal lookup failed: ${response.statusCode}`\n  );\n}\n\n// 04. Prepare API operation\nreturn {\n  json: {\n    ...crm,\n    deal_operation: {\n      method,\n      url,\n      action,\n      body: {\n        properties\n      }\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        0
+      ],
+      "id": "c7b14f62-af26-4b50-8387-044273a6f114",
+      "name": "Prepare Deal Operation"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.deal_operation.method }}",
+        "url": "={{ $json.deal_operation.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.deal_operation.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2912,
+        0
+      ],
+      "id": "7a13201f-605c-4b7c-beaf-e17ee95dec4c",
+      "name": "Save HubSpot Deal"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crm = $('Extract Company ID').item.json;\nconst response = $json;\n\nconst operation =\n  $('Prepare Deal Operation').item.json;\n\nif (\n  ![200, 201].includes(response.statusCode) ||\n  !response.body?.id\n) {\n  throw new Error('HubSpot deal ID not returned');\n}\n\nreturn {\n  json: {\n    ...crm,\n    hubspot_deal_id: String(response.body.id),\n    deal_action: operation.deal_operation.action\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        0
+      ],
+      "id": "ff2cfed1-89f6-4c34-aaf2-98eabc2c4783",
+      "name": "Extract Deal ID"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.hubapi.com/crm/v4/objects/contacts/{{ $('Extract Deal ID').item.json.hubspot_contact_id }}/associations/default/companies/{{ $('Extract Deal ID').item.json.hubspot_company_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3360,
+        0
+      ],
+      "id": "217fc813-1306-4bd0-ae01-78261230882a",
+      "name": "Associate Contact with Company"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.hubapi.com/crm/v4/objects/deals/{{ $('Extract Deal ID').item.json.hubspot_deal_id }}/associations/default/contacts/{{ $('Extract Deal ID').item.json.hubspot_contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3584,
+        0
+      ],
+      "id": "22d9ea5c-80be-416e-9158-1d9e0c746761",
+      "name": "Associate Deal with Contact"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.hubapi.com/crm/v4/objects/deals/{{ $('Extract Deal ID').item.json.hubspot_deal_id }}/associations/default/companies/{{ $('Extract Deal ID').item.json.hubspot_company_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3808,
+        0
+      ],
+      "id": "5242f949-12b6-4ad2-ab17-0257d892c076",
+      "name": "Associate Deal with Company"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Extract Deal ID').item.json.lead_id }}"
+            },
+            {
+              "name": "processing_status",
+              "value": "eq.qualified"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  hubspot_contact_id: $('Extract Deal ID').item.json.hubspot_contact_id,\n  hubspot_company_id: $('Extract Deal ID').item.json.hubspot_company_id,\n  hubspot_deal_id: $('Extract Deal ID').item.json.hubspot_deal_id,\n  processing_status: \"crm_synced\"\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4032,
+        0
+      ],
+      "id": "7ea6eeed-8d7e-4165-ba33-82620329e30b",
+      "name": "Save CRM IDs to Supabase"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const response = $json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body) ||\n  response.body.length !== 1\n) {\n  throw new Error('CRM synchronization status update failed');\n}\n\nconst lead = response.body[0];\n\nif (\n  !lead.id ||\n  !lead.hubspot_contact_id ||\n  !lead.hubspot_company_id ||\n  !lead.hubspot_deal_id ||\n  lead.processing_status !== 'crm_synced'\n) {\n  throw new Error('Invalid CRM synchronization result');\n}\n\nreturn {\n  json: {\n    lead_id: lead.id,\n    hubspot_contact_id: lead.hubspot_contact_id,\n    hubspot_company_id: lead.hubspot_company_id,\n    hubspot_deal_id: lead.hubspot_deal_id,\n    processing_status: 'crm_synced',\n    success: true\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4256,
+        0
+      ],
+      "id": "77b0be18-12ba-4215-919d-54619c0036bd",
+      "name": "Return CRM Result"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Qualified Lead": {
+      "main": [
+        [
+          {
+            "node": "Load Lead from Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Lead from Supabase": {
+      "main": [
+        [
+          {
+            "node": "Prepare CRM Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare CRM Data": {
+      "main": [
+        [
+          {
+            "node": "Find HubSpot Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find HubSpot Contact": {
+      "main": [
+        [
+          {
+            "node": "Prepare Contact Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Contact Operation": {
+      "main": [
+        [
+          {
+            "node": "Save HubSpot Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save HubSpot Contact": {
+      "main": [
+        [
+          {
+            "node": "Extract Contact ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Contact ID": {
+      "main": [
+        [
+          {
+            "node": "Find HubSpot Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find HubSpot Company": {
+      "main": [
+        [
+          {
+            "node": "Prepare Company Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Company Operation": {
+      "main": [
+        [
+          {
+            "node": "Save HubSpot Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save HubSpot Company": {
+      "main": [
+        [
+          {
+            "node": "Extract Company ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Company ID": {
+      "main": [
+        [
+          {
+            "node": "Find HubSpot Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find HubSpot Deal": {
+      "main": [
+        [
+          {
+            "node": "Prepare Deal Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Deal Operation": {
+      "main": [
+        [
+          {
+            "node": "Save HubSpot Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save HubSpot Deal": {
+      "main": [
+        [
+          {
+            "node": "Extract Deal ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Deal ID": {
+      "main": [
+        [
+          {
+            "node": "Associate Contact with Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Associate Contact with Company": {
+      "main": [
+        [
+          {
+            "node": "Associate Deal with Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Associate Deal with Contact": {
+      "main": [
+        [
+          {
+            "node": "Associate Deal with Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Associate Deal with Company": {
+      "main": [
+        [
+          {
+            "node": "Save CRM IDs to Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save CRM IDs to Supabase": {
+      "main": [
+        [
+          {
+            "node": "Return CRM Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "saveDataErrorExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

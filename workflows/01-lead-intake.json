@@ -1,0 +1,521 @@
+{
+  "name": "01 — Lead Intake",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "NovaFlow AI — Project Inquiry",
+        "formDescription": "Tell us about your project and our team will contact you shortly.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Full Name",
+              "fieldName": "full_name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "fieldName": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company Name",
+              "fieldName": "company_name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Phone Number",
+              "fieldName": "phone_number"
+            },
+            {
+              "fieldLabel": "Service Type",
+              "fieldType": "dropdown",
+              "fieldName": "service_type",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "AI Automation"
+                  },
+                  {
+                    "option": "AI Chatbot"
+                  },
+                  {
+                    "option": "Website Development"
+                  },
+                  {
+                    "option": "API Integration"
+                  },
+                  {
+                    "option": "Business Process Automation"
+                  },
+                  {
+                    "option": "Other"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Estimated Budget (USD)",
+              "fieldType": "number",
+              "fieldName": "estimated_budget"
+            },
+            {
+              "fieldLabel": "Project Description",
+              "fieldType": "textarea",
+              "fieldName": "project_description",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Desired Deadline",
+              "fieldType": "date",
+              "fieldName": "desired_deadline"
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "792ec67f-ab56-4037-be21-7cead11ddf8a",
+      "name": "Customer Application Form",
+      "webhookId": "a17c41c9-5671-5ac2-a323-12b912d2f09d"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $json;\nconst crypto = require('crypto');\n\n// 01. Clean text values\nfunction cleanText(value) {\n  return String(value ?? '').trim() || null;\n}\n\n// 02. Map service categories\nconst serviceMap = {\n  'AI Automation': 'ai_automation',\n  'AI Chatbot': 'ai_chatbot',\n  'Website Development': 'website_development',\n  'API Integration': 'api_integration',\n  'Business Process Automation': 'business_process_automation',\n  'Other': 'other'\n};\n\n// 03. Normalize budget\nconst budget = cleanText(data.estimated_budget);\n\n// 04. Prepare normalized data\nconst lead = {\n  full_name: cleanText(data.full_name),\n  email: cleanText(data.email)?.toLowerCase() ?? null,\n  company_name: cleanText(data.company_name),\n  phone_number: cleanText(data.phone_number),\n  service_type: serviceMap[data.service_type] ?? null,\n  estimated_budget: budget === null\n    ? null\n    : Number.isFinite(Number(budget))\n      ? Number(budget)\n      : budget,\n  currency: 'USD',\n  project_description: cleanText(data.project_description),\n  desired_deadline: cleanText(data.desired_deadline),\n  source: data.formMode === 'test'\n    ? 'n8n_form_test'\n    : 'n8n_form'\n};\n\n// 05. Generate stable submission key\nif (!data.submittedAt || !Number.isFinite(Date.parse(data.submittedAt))) {\n  throw new Error('Missing or invalid submission timestamp');\n}\n\nconst submissionKey = crypto\n  .createHash('sha256')\n  .update(JSON.stringify([\n    data.submittedAt,\n    lead\n  ]))\n  .digest('hex');\n\n// 06. Return prepared lead\nreturn {\n  json: {\n    submission_key: submissionKey,\n    ...lead,\n    raw_payload: data,\n    processing_status: 'received'\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "1be4be4a-5198-4c55-99a5-20b002750ce9",
+      "name": "Normalize Lead"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const lead = $json;\nconst errors = [];\n\n// 01. Check required fields\nconst requiredFields = [\n  'full_name',\n  'email',\n  'company_name',\n  'service_type',\n  'project_description'\n];\n\nfor (const field of requiredFields) {\n  if (typeof lead[field] !== 'string' ||\n      !lead[field].trim()) {\n    errors.push({\n      field,\n      message: 'Required field is missing or invalid'\n    });\n  }\n}\n\n// 02. Validate email\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\nif (lead.email && !emailRegex.test(lead.email)) {\n  errors.push({\n    field: 'email',\n    message: 'Invalid email format'\n  });\n}\n\n// 03. Validate service type\nconst allowedServices = [\n  'ai_automation',\n  'ai_chatbot',\n  'website_development',\n  'api_integration',\n  'business_process_automation',\n  'other'\n];\n\nif (!allowedServices.includes(lead.service_type)) {\n  errors.push({\n    field: 'service_type',\n    message: 'Unsupported service type'\n  });\n}\n\n// 04. Validate budget\nif (lead.estimated_budget !== null) {\n  if (\n    !Number.isFinite(lead.estimated_budget) ||\n    lead.estimated_budget < 0 ||\n    lead.estimated_budget > 9999999999.99\n  ) {\n    errors.push({\n      field: 'estimated_budget',\n      message: 'Invalid budget amount'\n    });\n  }\n}\n\n// 05. Validate deadline\nif (lead.desired_deadline !== null) {\n  const date = lead.desired_deadline;\n  const parsed = new Date(date + 'T00:00:00.000Z');\n\n  if (\n    !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||\n    !Number.isFinite(parsed.getTime()) ||\n    parsed.toISOString().slice(0, 10) !== date\n  ) {\n    errors.push({\n      field: 'desired_deadline',\n      message: 'Invalid deadline date'\n    });\n  }\n}\n\n// 06. Validate submission key\nif (!/^[a-f0-9]{64}$/.test(lead.submission_key)) {\n  errors.push({\n    field: 'submission_key',\n    message: 'Invalid submission key'\n  });\n}\n\n// 07. Return validation result\nconst isValid = errors.length === 0;\n\nreturn {\n  json: {\n    ...lead,\n    processing_status: isValid\n      ? 'validated'\n      : 'needs_review',\n    validation: {\n      is_valid: isValid,\n      errors: errors\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "1a33c4d0-ea9f-4ffb-b273-c350aa227452",
+      "name": "Validate Lead"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "8beae4eb-850f-4c8b-aa2a-4d784ce5c517",
+              "leftValue": "={{ $json.validation.is_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        0
+      ],
+      "id": "367e4ca4-e675-4a7f-83f5-f1f14d2bd62d",
+      "name": "Is Lead Valid?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "on_conflict",
+              "value": "submission_key"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation,resolution=ignore-duplicates"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  submission_key: $json.submission_key,\n  full_name: $json.full_name,\n  email: $json.email,\n  company_name: $json.company_name,\n  phone_number: $json.phone_number,\n  service_type: $json.service_type,\n  estimated_budget: $json.estimated_budget,\n  currency: $json.currency,\n  project_description: $json.project_description,\n  desired_deadline: $json.desired_deadline,\n  source: $json.source,\n  raw_payload: $json.raw_payload,\n  processing_status: $json.processing_status\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        -96
+      ],
+      "id": "5e60d667-c25f-419d-951a-d09bc69d05d2",
+      "name": "Save Lead to Supabase"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c591f669-f7b8-4daa-8dd2-130c651d3aef",
+              "leftValue": "={{ $json.body.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        -96
+      ],
+      "id": "0f82feb1-cbcc-4b2b-8697-69b5b60aed7b",
+      "name": "Is New Lead?"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "Your application has already been received. Thank you!"
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "de488457-c967-4ec3-acf8-072400a5d422",
+      "name": "Duplicate Response",
+      "webhookId": "3c5f0d8b-321a-5a25-b68c-265889f4a3f3"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "Your application contains invalid information. Please review your details and try again."
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        896,
+        112
+      ],
+      "id": "fecf6fcc-6c0c-4f4b-b6e8-77a67f2de61a",
+      "name": "Invalid Lead Response",
+      "webhookId": "c624d534-f22e-5055-ac61-e626f51c19a5"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: $json.body[0]\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        -192
+      ],
+      "id": "bc8c1fad-656f-43ed-b4c9-62e6052ca636",
+      "name": "Extract Saved Lead"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_02_ID",
+          "mode": "list",
+          "cachedResultName": "02 — AI Lead Qualification"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1568,
+        -192
+      ],
+      "id": "37d446dd-c0f6-42e5-9fe9-bc24c892ce5f",
+      "name": "Execute AI Qualification",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_03_ID",
+          "mode": "list",
+          "cachedResultName": "03 — CRM Integration"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1792,
+        -192
+      ],
+      "id": "4c2fce34-2811-4651-9773-7c9687acac27",
+      "name": "Execute CRM Integration"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_04_ID",
+          "mode": "list",
+          "cachedResultName": "04 — Communication & Follow-up"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2016,
+        -192
+      ],
+      "id": "b5230371-d4d6-4b84-be3f-edc32e0521aa",
+      "name": "Execute Communication"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Thank you for your inquiry!",
+        "completionMessage": "Your project inquiry has been successfully received and processed. Our team will review your request.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        2240,
+        -192
+      ],
+      "id": "08000a90-7844-4152-914a-e88ac9d26dd9",
+      "name": "Success Response",
+      "webhookId": "93da7684-38f9-5b04-8f52-7ec6b64fa3d8"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Customer Application Form": {
+      "main": [
+        [
+          {
+            "node": "Normalize Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Lead": {
+      "main": [
+        [
+          {
+            "node": "Validate Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Lead": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Valid?": {
+      "main": [
+        [
+          {
+            "node": "Save Lead to Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Lead Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Lead to Supabase": {
+      "main": [
+        [
+          {
+            "node": "Is New Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is New Lead?": {
+      "main": [
+        [
+          {
+            "node": "Extract Saved Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Saved Lead": {
+      "main": [
+        [
+          {
+            "node": "Execute AI Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute AI Qualification": {
+      "main": [
+        [
+          {
+            "node": "Execute CRM Integration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute CRM Integration": {
+      "main": [
+        [
+          {
+            "node": "Execute Communication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Communication": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "saveDataErrorExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

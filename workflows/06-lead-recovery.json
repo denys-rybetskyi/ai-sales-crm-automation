@@ -1,0 +1,418 @@
+{
+  "name": "06 — Lead Recovery",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "7cb7d4b9-96fa-43f2-9768-6c765e46f683",
+      "name": "Start Recovery"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6af62062-444a-462d-adc0-3b41c75a816d",
+              "name": "lead_id",
+              "value": "00000000-0000-0000-0000-000000000000",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "75bef94c-88b9-4236-b5d1-b4b1adf71500",
+      "name": "Set Recovery Lead ID"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.lead_id }}"
+            },
+            {
+              "name": "select",
+              "value": "*"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "0ea3cbde-a8ba-4d7e-b1f0-3bb766464477",
+      "name": "Load Recovery Lead"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const response = $json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body) ||\n  response.body.length !== 1\n) {\n  throw new Error('Recovery lead not found');\n}\n\nconst lead = response.body[0];\n\nif (\n  lead.source !== 'n8n_form_test' ||\n  !lead.email?.endsWith('@example.com')\n) {\n  throw new Error('Only test leads are supported');\n}\n\nconst supportedStatuses = [\n  'validated',\n  'qualified',\n  'crm_synced',\n  'completed'\n];\n\nif (!supportedStatuses.includes(lead.processing_status)) {\n  throw new Error(\n    'Manual review required for status: ' +\n    lead.processing_status\n  );\n}\n\nreturn {\n  json: {\n    ...lead,\n    lead_id: lead.id\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "4311e15a-d38c-4ed4-a148-c7aaef90de04",
+      "name": "Validate Recovery Lead"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.processing_status }}",
+                    "rightValue": "validated",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "2cbdab05-cf38-4321-b914-50ab7cd7d775"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "AI Qualification"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "8bb12a17-ebf9-4cb2-a57c-92a29656b9cf",
+                    "leftValue": "={{ $json.processing_status }}",
+                    "rightValue": "qualified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CRM Integration"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "ae6ea6a6-4fc5-4b75-bc61-352c7f44c04f",
+                    "leftValue": "={{ $json.processing_status }}",
+                    "rightValue": "crm_synced",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Communication"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "a442d452-0fe2-4e9b-b83e-eab418cafb50",
+                    "leftValue": "={{ $json.processing_status }}",
+                    "rightValue": "completed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Already Completed"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "1ea0a214-b373-43c0-b208-c11a32f0578c",
+      "name": "Route Recovery by Status"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_02_ID",
+          "mode": "list",
+          "cachedResultName": "02 — AI Lead Qualification"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1296,
+        -416
+      ],
+      "id": "a7aad7d8-9ebb-4231-b017-d344dc4784f0",
+      "name": "Execute AI Qualification"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_03_ID",
+          "mode": "list",
+          "cachedResultName": "03 — CRM Integration"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1520,
+        -416
+      ],
+      "id": "fbfbfec3-55cd-4965-b385-88b38b05d176",
+      "name": "Execute CRM Integration"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_04_ID",
+          "mode": "list",
+          "cachedResultName": "04 — Communication & Follow-up"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1744,
+        -416
+      ],
+      "id": "c226b734-6797-4b0f-89aa-4485570a16f4",
+      "name": "Execute Communication"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  json: {\n    lead_id: $json.lead_id,\n    processing_status: 'completed',\n    recovery_action: 'skipped',\n    success: true,\n    message: 'Lead has already been processed'\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        208
+      ],
+      "id": "be7d941c-88cf-49ef-b7ff-67ce7246f608",
+      "name": "Already Completed"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Start Recovery": {
+      "main": [
+        [
+          {
+            "node": "Set Recovery Lead ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Recovery Lead ID": {
+      "main": [
+        [
+          {
+            "node": "Load Recovery Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Recovery Lead": {
+      "main": [
+        [
+          {
+            "node": "Validate Recovery Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Recovery Lead": {
+      "main": [
+        [
+          {
+            "node": "Route Recovery by Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Recovery by Status": {
+      "main": [
+        [
+          {
+            "node": "Execute AI Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute CRM Integration",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Communication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute AI Qualification": {
+      "main": [
+        [
+          {
+            "node": "Execute CRM Integration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute CRM Integration": {
+      "main": [
+        [
+          {
+            "node": "Execute Communication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "saveDataErrorExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

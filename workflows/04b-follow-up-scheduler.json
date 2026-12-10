@@ -1,0 +1,468 @@
+{
+  "name": "04B — Follow-up Scheduler",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "38093e0f-2a69-4589-a3f6-084453e5fe05",
+      "name": "Follow-up Schedule"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "channel",
+              "value": "eq.telegram"
+            },
+            {
+              "name": "event_key",
+              "value": "eq.manager_follow_up_24h_v1"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.pending"
+            },
+            {
+              "name": "scheduled_at",
+              "value": "={{ 'lte.' + $now.toUTC().toISO() }}"
+            },
+            {
+              "name": "select",
+              "value": "*,leads(*,lead_qualifications(*))"
+            },
+            {
+              "name": "order",
+              "value": "scheduled_at.asc"
+            },
+            {
+              "name": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        256,
+        0
+      ],
+      "id": "6dae57c8-0641-4d91-8cb0-775a09886bd7",
+      "name": "Load Due Reminders"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body)\n) {\n  throw new Error('Invalid reminders response');\n}\n\nreturn response.body.map(reminder => {\n  const lead = reminder.leads;\n\n  if (!lead?.hubspot_deal_id) {\n    throw new Error('Missing HubSpot Deal ID');\n  }\n\n  return {\n    json: {\n      reminder_id: reminder.id,\n      recipient: reminder.recipient,\n      scheduled_at: reminder.scheduled_at,\n      lead_id: reminder.lead_id,\n      hubspot_deal_id: lead.hubspot_deal_id,\n      lead,\n      qualification: lead.lead_qualifications\n    },\n    pairedItem: { item: 0 }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "8195c1d5-89e1-4630-a219-7c6fbfe1f079",
+      "name": "Split Due Reminders"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.hubapi.com/crm/v3/objects/deals/{{ $json.hubspot_deal_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "properties",
+              "value": "dealname,dealstage,pipeline,amount,hs_priority"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        704,
+        0
+      ],
+      "id": "2a21bb7b-453f-4d29-9566-7044bb55d09c",
+      "name": "Check HubSpot Deal Stage"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "5001cfb6-1044-46eb-98d6-63d97e83d703",
+              "leftValue": "={{ $json.body.properties.pipeline === 'default'\n   && $json.body.properties.dealstage === 'appointmentscheduled'\n   && $json.body.archived === false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        928,
+        0
+      ],
+      "id": "21bbbe73-7fd3-48bf-a7fe-44b01da4781e",
+      "name": "Is Deal Still New?"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Split Due Reminders').item.json.reminder_id }}"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.pending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"delivery_status\": \"sending\",\n  \"attempt_count\": 1\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1152,
+        -96
+      ],
+      "id": "c27e10f2-5ccb-4864-9178-a9c0ed9b6638",
+      "name": "Claim Follow-up Reminder"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "ae07d45e-1e6c-4b46-8be3-b812c5500d16",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body.length === 1 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1376,
+        -96
+      ],
+      "id": "dfb17467-8b8c-46dc-a975-3ef199011323",
+      "name": "Can Send Reminder?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body[0].recipient }}",
+        "text": "={{ (() => {   const data = $('Split Due Reminders').item.json;   const lead = data.lead;   const q = data.qualification;   const deal = $('Check HubSpot Deal Stage').item.json.body;    const budget = lead.estimated_budget === null     ? 'Not specified'     : new Intl.NumberFormat('en-US', {         style: 'currency',         currency: lead.currency || 'USD'       }).format(lead.estimated_budget);    const isTest = lead.source === 'n8n_form_test';    return [     '⏰ FOLLOW-UP REMINDER',     isTest ? '🧪 TEST MODE' : '24-hour follow-up',     '',     `🎯 Lead Score: ${q?.lead_score ?? 'Unknown'}/100`,     `🔔 Priority: ${(q?.priority || 'unknown').toUpperCase()}`,     '',     `👤 Customer: ${lead.full_name}`,     `🏢 Company: ${lead.company_name}`,     `📧 Email: ${lead.email}`,     `💰 Estimated budget: ${budget}`,     '',     '📌 Deal Stage: New Lead',     '',     '⚠️ This deal still requires attention.',     '',     '📋 Recommended Next Action:',     q?.recommended_next_action || 'Contact the customer.',     '',     `🔗 Open CRM Deal: ${deal.url || deal.id}`   ].join('\\n'); })() }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1600,
+        -192
+      ],
+      "id": "d89e3b67-318f-4c2b-b8a3-a1b98ad668d8",
+      "name": "Send Follow-up Reminder",
+      "webhookId": "4671938e-2b4b-5f37-bd50-13034a38f0f7"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Claim Follow-up Reminder').item.json.body[0].id }}"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.sending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const messageId =\n    $json.result?.message_id ?? $json.message_id;\n\n  if (messageId == null || $json.ok === false) {\n    throw new Error('Telegram message ID not returned');\n  }\n\n  return {\n    delivery_status: \"sent\",\n    external_message_id: String(messageId),\n    sent_at: $now.toISO(),\n    error_message: null\n  };\n})() }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1824,
+        -192
+      ],
+      "id": "8de89863-ffcc-4594-a4d0-e534868b917e",
+      "name": "Mark Reminder as Sent"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Split Due Reminders').item.json.reminder_id }}"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.pending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"delivery_status\": \"cancelled\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1152,
+        96
+      ],
+      "id": "10123f1f-22d5-4df3-a724-744252f1623a",
+      "name": "Cancel Follow-up Reminder"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Follow-up Schedule": {
+      "main": [
+        [
+          {
+            "node": "Load Due Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Due Reminders": {
+      "main": [
+        [
+          {
+            "node": "Split Due Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Due Reminders": {
+      "main": [
+        [
+          {
+            "node": "Check HubSpot Deal Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check HubSpot Deal Stage": {
+      "main": [
+        [
+          {
+            "node": "Is Deal Still New?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Deal Still New?": {
+      "main": [
+        [
+          {
+            "node": "Claim Follow-up Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Follow-up Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Follow-up Reminder": {
+      "main": [
+        [
+          {
+            "node": "Can Send Reminder?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Send Reminder?": {
+      "main": [
+        [
+          {
+            "node": "Send Follow-up Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Follow-up Reminder": {
+      "main": [
+        [
+          {
+            "node": "Mark Reminder as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataErrorExecution": "all"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

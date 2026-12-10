@@ -1,0 +1,980 @@
+{
+  "name": "04 — Communication & Follow-up",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -480,
+        -48
+      ],
+      "id": "809542db-5391-496b-abf3-c0b279dae3ad",
+      "name": "Receive Synced Lead"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.lead_id }}"
+            },
+            {
+              "name": "select",
+              "value": "*,lead_qualifications(*)"
+            },
+            {
+              "name": "processing_status",
+              "value": "eq.crm_synced"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -256,
+        -48
+      ],
+      "id": "0d71c7ce-7d2a-49f7-b4dc-9ace3b76f62c",
+      "name": "Load Synced Lead"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const rows = $json.body;\n\n// 01. Validate database response\nif (\n  $json.statusCode !== 200 ||\n  !Array.isArray(rows) ||\n  rows.length !== 1\n) {\n  throw new Error('CRM synced lead not found');\n}\n\nconst lead = rows[0];\n\nconst qualification = Array.isArray(\n  lead.lead_qualifications\n)\n  ? lead.lead_qualifications[0]\n  : lead.lead_qualifications;\n\nif (\n  !qualification ||\n  !lead.hubspot_contact_id ||\n  !lead.hubspot_company_id ||\n  !lead.hubspot_deal_id\n) {\n  throw new Error('Incomplete CRM lead data');\n}\n\n// 02. Format budget\nconst budget = lead.estimated_budget === null\n  ? 'Not specified'\n  : new Intl.NumberFormat('en-US', {\n      style: 'currency',\n      currency: lead.currency || 'USD',\n      maximumFractionDigits: 2\n    }).format(lead.estimated_budget);\n\n// 03. Format priority\nconst priorityIcons = {\n  high: '🔴',\n  medium: '🟡',\n  low: '🟢'\n};\n\nconst priority = qualification.priority;\n\nconst priorityIcon =\n  priorityIcons[priority] || '⚪';\n\nconst service = qualification.service_category\n  .replace(/_/g, ' ');\n\n// 04. Prepare Telegram notification\nconst telegramMessage = [\n  '🚀 NEW LEAD — NOVAFLOW AI',\n  '',\n  `${priorityIcon} Priority: ${priority.toUpperCase()}`,\n  `🎯 Lead Score: ${qualification.lead_score}/100`,\n  '',\n  `👤 Customer: ${lead.full_name}`,\n  `🏢 Company: ${lead.company_name}`,\n  `📧 Email: ${lead.email}`,\n  `🛠 Service: ${service}`,\n  `💰 Budget: ${budget}`,\n  `📅 Deadline: ${lead.desired_deadline || 'Not specified'}`,\n  '',\n  '🤖 AI Summary:',\n  qualification.ai_summary,\n  '',\n  '📋 Recommended Next Action:',\n  qualification.recommended_next_action,\n  '',\n  `CRM Deal ID: ${lead.hubspot_deal_id}`\n].join('\\n');\n\n// 05. Prepare email confirmation\nconst emailSubject =\n  'Your project inquiry — NovaFlow AI';\n\nconst emailMessage = [\n  `Hello ${lead.full_name},`,\n  '',\n  'Thank you for contacting NovaFlow AI.',\n  '',\n  'We have received your project inquiry.',\n  'Our team will review your requirements and contact you to discuss the next steps.',\n  '',\n  'Best regards,',\n  'NovaFlow AI Team'\n].join('\\n');\n\n// 06. Return notification data\nreturn {\n  json: {\n    lead_id: lead.id,\n    lead,\n    qualification,\n    notifications: {\n      telegram: {\n        event_key: 'manager_new_lead_v1',\n        text: telegramMessage\n      },\n      email: {\n        event_key: 'customer_confirmation_v1',\n        intended_recipient: lead.email,\n        subject: emailSubject,\n        text: emailMessage\n      }\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -32,
+        -48
+      ],
+      "id": "4fcf9dfe-3eb9-4e45-9d28-3c9c007bd94d",
+      "name": "Prepare Notifications"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "on_conflict",
+              "value": "lead_id,channel,event_key"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation,resolution=ignore-duplicates"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  lead_id: $json.lead_id,\n  channel: \"telegram\",\n  event_key: $json.notifications.telegram.event_key,\n  recipient: \"YOUR_TELEGRAM_CHAT_ID\",\n  delivery_status: \"pending\",\n  attempt_count: 0\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        -48
+      ],
+      "id": "5ed8a11a-65e1-424a-a7aa-7c084369c7ae",
+      "name": "Register Telegram Notification"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "lead_id",
+              "value": "={{ 'eq.' + $('Prepare Notifications').item.json.lead_id }}"
+            },
+            {
+              "name": "channel",
+              "value": "eq.telegram"
+            },
+            {
+              "name": "event_key",
+              "value": "eq.manager_new_lead_v1"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.pending"
+            },
+            {
+              "name": "recipient",
+              "value": "eq.YOUR_TELEGRAM_CHAT_ID"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"delivery_status\": \"sending\",\n  \"attempt_count\": 1\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        -48
+      ],
+      "id": "e16b6627-cd39-4373-a548-028eb6b48e7b",
+      "name": "Claim Telegram Notification"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "e286f3ee-688d-48b0-84d2-902ad0f6cd00",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body.length === 1 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        -48
+      ],
+      "id": "d45e9457-99d4-4618-971e-ed22db9ac248",
+      "name": "Can Send Telegram?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body[0].recipient }}",
+        "text": "={{ $('Prepare Notifications').item.json.notifications.telegram.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1344,
+        -192
+      ],
+      "id": "ca0a84f2-ddbf-4f35-950a-9c4cca5f6924",
+      "name": "Send Telegram Notification",
+      "webhookId": "0c4b9d08-34de-55ab-b81f-484f271eef5f"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Claim Telegram Notification').item.json.body[0].id }}"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.sending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const messageId =\n    $json.result?.message_id ?? $json.message_id;\n\n  if (messageId == null || $json.ok === false) {\n    throw new Error('Telegram message ID not returned');\n  }\n\n  return {\n    delivery_status: \"sent\",\n    external_message_id: String(messageId),\n    sent_at: $now.toISO(),\n    error_message: null\n  };\n})() }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        -192
+      ],
+      "id": "2dcd641d-63f6-43f6-8da2-5bf883aa6139",
+      "name": "Mark Telegram as Sent"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "on_conflict",
+              "value": "lead_id,channel,event_key"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation,resolution=ignore-duplicates"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const recipient = \"YOUR_GMAIL_ADDRESS\";\n\n  if (\n    recipient === \"YOUR_GMAIL_ADDRESS\" ||\n    $json.lead.source !== \"n8n_form_test\"\n  ) {\n    throw new Error(\"Test email configuration required\");\n  }\n\n  return {\n    lead_id: $json.lead_id,\n    channel: \"email\",\n    event_key: \"customer_confirmation_test_v1\",\n    recipient,\n    delivery_status: \"pending\",\n    attempt_count: 0\n  };\n})() }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2224,
+        -80
+      ],
+      "id": "8079e782-844f-4d96-8041-4aba4c8e2c86",
+      "name": "Register Email Notification"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "lead_id",
+              "value": "={{ 'eq.' + $('Prepare Notifications').item.json.lead_id }}"
+            },
+            {
+              "name": "channel",
+              "value": "eq.email"
+            },
+            {
+              "name": "event_key",
+              "value": "eq.customer_confirmation_test_v1"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.pending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"delivery_status\": \"sending\",\n  \"attempt_count\": 1\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2496,
+        -80
+      ],
+      "id": "042ea54c-501f-46cf-b2d6-f806bddf03de",
+      "name": "Claim Email Notification"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "01196a0a-8b89-439d-8511-51afa5c663ac",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body.length === 1 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2800,
+        0
+      ],
+      "id": "16c72db8-f405-4903-b21a-fb1d37a76f14",
+      "name": "Can Send Email?"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body[0].recipient }}",
+        "subject": "={{ '[TEST] ' + $('Prepare Notifications').item.json.notifications.email.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Prepare Notifications').item.json.notifications.email.text }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "NovaFlow AI"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3008,
+        -176
+      ],
+      "id": "fe7f0a50-4d30-4695-9c89-2e923e64c613",
+      "name": "Send Confirmation Email",
+      "webhookId": "62d5969a-8252-511c-9d63-24982ef165b9"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Claim Email Notification').item.json.body[0].id }}"
+            },
+            {
+              "name": "delivery_status",
+              "value": "eq.sending"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const messageId = $json.id;\n\n  if (!messageId) {\n    throw new Error(\"Gmail message ID not returned\");\n  }\n\n  return {\n    delivery_status: \"sent\",\n    external_message_id: String(messageId),\n    sent_at: $now.toISO(),\n    error_message: null\n  };\n})() }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3232,
+        -176
+      ],
+      "id": "d78a6a64-d051-485a-a966-b1c362eb015a",
+      "name": "Mark Email as Sent"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "on_conflict",
+              "value": "lead_id,channel,event_key"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation,resolution=ignore-duplicates"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  lead_id: $json.lead_id,\n  channel: \"telegram\",\n  event_key: \"manager_follow_up_24h_v1\",\n  recipient: \"YOUR_TELEGRAM_CHAT_ID\",\n  delivery_status: \"pending\",\n  attempt_count: 0,\n  scheduled_at: new Date(\n    Date.parse($json.lead.created_at) + 86400000\n  ).toISOString()\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3840,
+        -176
+      ],
+      "id": "bf882175-59fb-4323-9447-e767344d2d53",
+      "name": "Register Follow-up Reminder"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: $('Prepare Notifications').first().json\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        -80
+      ],
+      "id": "040d74e1-6aad-4b3a-aed0-2bd9b6bc38e5",
+      "name": "Restore Data for Email"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: $('Prepare Notifications').first().json\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3568,
+        -176
+      ],
+      "id": "e04e8481-fe2e-4f15-8ad9-4d3a9952f8c1",
+      "name": "Restore Data for Follow-up"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "lead_id",
+              "value": "={{ 'eq.' + $('Prepare Notifications').first().json.lead_id }}"
+            },
+            {
+              "name": "select",
+              "value": "*"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4064,
+        -176
+      ],
+      "id": "c2770dfe-9340-42cb-88ba-60bcd971aa29",
+      "name": "Load Notification Results"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const response = $json;\nconst prepared = $('Prepare Notifications').first().json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body)\n) {\n  throw new Error('Unable to verify notifications');\n}\n\nif (prepared.lead.source !== 'n8n_form_test') {\n  throw new Error('Only test submissions are supported');\n}\n\nconst notifications = response.body;\n\nconst telegram = notifications.find(n =>\n  n.channel === 'telegram' &&\n  n.event_key === 'manager_new_lead_v1'\n);\n\nconst email = notifications.find(n =>\n  n.channel === 'email' &&\n  n.event_key === 'customer_confirmation_test_v1'\n);\n\nconst followUp = notifications.find(n =>\n  n.channel === 'telegram' &&\n  n.event_key === 'manager_follow_up_24h_v1'\n);\n\nif (\n  telegram?.delivery_status !== 'sent' ||\n  !telegram.external_message_id ||\n  !telegram.sent_at\n) {\n  throw new Error('Telegram delivery not confirmed');\n}\n\nif (\n  email?.delivery_status !== 'sent' ||\n  !email.external_message_id ||\n  !email.sent_at\n) {\n  throw new Error('Email delivery not confirmed');\n}\n\nif (\n  !followUp ||\n  !followUp.scheduled_at ||\n  !['pending', 'sent', 'cancelled'].includes(\n    followUp.delivery_status\n  )\n) {\n  throw new Error('Follow-up registration not confirmed');\n}\n\nreturn {\n  json: {\n    lead_id: prepared.lead_id,\n    telegram_status: telegram.delivery_status,\n    email_status: email.delivery_status,\n    follow_up_status: followUp.delivery_status,\n    communication_verified: true\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4288,
+        -176
+      ],
+      "id": "053aa051-0583-40fd-90b9-e73e1973d3cb",
+      "name": "Verify Communication Result"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://your-supabase-project.invalid/rest/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.lead_id }}"
+            },
+            {
+              "name": "processing_status",
+              "value": "eq.crm_synced"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"processing_status\": \"completed\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4512,
+        -176
+      ],
+      "id": "41d77b33-d3ba-44a8-afca-ad50889dc35b",
+      "name": "Mark Lead as Completed"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const response = $json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body) ||\n  response.body.length !== 1\n) {\n  throw new Error('Lead completion update failed');\n}\n\nconst lead = response.body[0];\n\nif (\n  !lead.id ||\n  lead.processing_status !== 'completed'\n) {\n  throw new Error('Invalid completion result');\n}\n\nreturn {\n  json: {\n    lead_id: lead.id,\n    processing_status: 'completed',\n    success: true\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4736,
+        -176
+      ],
+      "id": "7dea254f-beb1-486d-9a0b-22a1ad150147",
+      "name": "Return Communication Result"
+    },
+    {
+      "parameters": {
+        "url": "https://your-supabase-project.invalid/rest/v1/notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "lead_id",
+              "value": "={{ 'eq.' + $json.lead_id }}"
+            },
+            {
+              "name": "select",
+              "value": "*"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        192,
+        -48
+      ],
+      "id": "867a5b1f-c4c4-457c-acd1-da6deb608145",
+      "name": "Load Existing Notifications"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\nconst prepared = $('Prepare Notifications').first().json;\n\nif (\n  response.statusCode !== 200 ||\n  !Array.isArray(response.body)\n) {\n  throw new Error('Unable to check notification states');\n}\n\nif (prepared.lead.source !== 'n8n_form_test') {\n  throw new Error('Only test submissions are supported');\n}\n\nconst requiredEvents = [\n  'telegram:manager_new_lead_v1',\n  'email:customer_confirmation_test_v1'\n];\n\nconst blocked = response.body.filter(n =>\n  requiredEvents.includes(`${n.channel}:${n.event_key}`) &&\n  !['pending', 'sent'].includes(n.delivery_status)\n);\n\nif (blocked.length > 0) {\n  throw new Error(\n    'Manual delivery review required: ' +\n    blocked.map(n =>\n      `${n.event_key} (${n.delivery_status})`\n    ).join(', ')\n  );\n}\n\nreturn {\n  json: prepared\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        -48
+      ],
+      "id": "0af85dcb-0f58-4e1e-bbc8-28bad8281af1",
+      "name": "Guard Notification Delivery"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Synced Lead": {
+      "main": [
+        [
+          {
+            "node": "Load Synced Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Synced Lead": {
+      "main": [
+        [
+          {
+            "node": "Prepare Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Notifications": {
+      "main": [
+        [
+          {
+            "node": "Load Existing Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Telegram Notification": {
+      "main": [
+        [
+          {
+            "node": "Claim Telegram Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Telegram Notification": {
+      "main": [
+        [
+          {
+            "node": "Can Send Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Send Telegram?": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Data for Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Notification": {
+      "main": [
+        [
+          {
+            "node": "Mark Telegram as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Email Notification": {
+      "main": [
+        [
+          {
+            "node": "Claim Email Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Email Notification": {
+      "main": [
+        [
+          {
+            "node": "Can Send Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Send Email?": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Data for Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Confirmation Email": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Telegram as Sent": {
+      "main": [
+        [
+          {
+            "node": "Restore Data for Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Email as Sent": {
+      "main": [
+        [
+          {
+            "node": "Restore Data for Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Data for Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Register Follow-up Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Follow-up Reminder": {
+      "main": [
+        [
+          {
+            "node": "Load Notification Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Notification Results": {
+      "main": [
+        [
+          {
+            "node": "Verify Communication Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Communication Result": {
+      "main": [
+        [
+          {
+            "node": "Mark Lead as Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Lead as Completed": {
+      "main": [
+        [
+          {
+            "node": "Return Communication Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Data for Email": {
+      "main": [
+        [
+          {
+            "node": "Register Email Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Existing Notifications": {
+      "main": [
+        [
+          {
+            "node": "Guard Notification Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Notification Delivery": {
+      "main": [
+        [
+          {
+            "node": "Register Telegram Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataErrorExecution": "all"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

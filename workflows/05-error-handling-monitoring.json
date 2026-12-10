@@ -1,0 +1,129 @@
+{
+  "name": "05 — Error Handling & Monitoring",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "7b18887f-9119-48e6-81c9-8ccc9451f9a6",
+      "name": "Catch Workflow Error"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $json;\n\nconst execution = data.execution ?? {};\nconst workflow = data.workflow ?? {};\nconst error = execution.error ?? data.trigger?.error ?? {};\n\nconst errorName = String(error.name ?? 'WorkflowError');\n\nconst errorCode = /^[a-zA-Z0-9_-]{1,80}$/.test(errorName)\n  ? errorName\n  : 'WorkflowError';\n\nconst log = {\n  lead_id: null,\n  workflow_name: workflow.name ?? 'Unknown workflow',\n  execution_id: execution.id\n    ? String(execution.id)\n    : null,\n  step_name: execution.lastNodeExecuted\n    ?? data.trigger?.error?.node?.name\n    ?? 'Unknown node',\n  status: 'failed',\n  error_code: errorCode,\n  error_message: 'Workflow execution failed. Review execution details in n8n.',\n  metadata: {\n    workflow_id: workflow.id ?? null,\n    execution_mode: execution.mode\n      ?? data.trigger?.mode\n      ?? 'unknown',\n    retry_of: execution.retryOf ?? null\n  }\n};\n\nreturn {\n  json: {\n    log\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "280e82b4-ec93-46b7-8d58-7f9178cf83ab",
+      "name": "Normalize Error Data"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-project.invalid/rest/v1/processing_logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.log }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "0693ac19-bbf5-42aa-877d-8d91d9574a8c",
+      "name": "Save Error Log",
+      "executeOnce": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ (() => {   const log = $('Normalize Error Data').item.json.log;    const saved =     $json.statusCode === 201 &&     Array.isArray($json.body) &&     $json.body.length === 1;    return [     '🚨 SYSTEM ERROR — NOVAFLOW AI',     '',     `Workflow: ${log.workflow_name}`,     `Failed Node: ${log.step_name}`,     `Error Type: ${log.error_code}`,     `Execution ID: ${log.execution_id || 'Unavailable'}`,     `Mode: ${log.metadata.execution_mode}`,     '',     `Database Log: ${saved ? 'Saved' : 'Not confirmed'}`,     `Time: ${$now.setZone('Europe/Kyiv').toFormat('dd.MM.yyyy HH:mm:ss')}`,     '',     '⚠️ Administrator attention required.',     '',     '🔗 https://your-n8n-instance.invalid/'   ].join('\\n'); })() }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "a36a810a-5181-4aec-92fa-7e299d3b33c0",
+      "name": "Send Error Alert",
+      "webhookId": "3be98a22-bbf3-5d2f-b03e-53802b015908"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Catch Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Normalize Error Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Error Data": {
+      "main": [
+        [
+          {
+            "node": "Save Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Error Log": {
+      "main": [
+        [
+          {
+            "node": "Send Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
