@@ -1,5 +1,11 @@
 # NovaFlow AI — Sales & CRM Automation
 
+
+[![Project Presentation](https://img.shields.io/badge/Project_Presentation-PDF-2563EB?style=for-the-badge)](presentation/NovaFlow_AI_Portfolio.pdf)
+[![Status](https://img.shields.io/badge/Status-Tested_MVP-16A34A?style=for-the-badge)](docs/testing.md)
+[![Workflows](https://img.shields.io/badge/Workflows-7-EA4B71?style=for-the-badge)](workflows/)
+[![Documentation](https://img.shields.io/badge/Documentation-Available-64748B?style=for-the-badge)](docs/)
+
 An n8n portfolio project that transforms a B2B project inquiry into an AI-qualified lead, a linked HubSpot CRM deal, and a verified communication record. Built as a controlled demo with fictional customers, not a live sales system.
 
 **Stack:** n8n · JavaScript · OpenAI GPT-4.1 mini · Supabase / PostgreSQL · HubSpot REST API · Telegram Bot API · Gmail OAuth2
